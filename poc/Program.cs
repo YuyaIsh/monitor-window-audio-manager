@@ -27,6 +27,10 @@ internal static class Probe
                 Print(ReadDisplays());
                 ReadAudio();
             }
+            else if (args is ["audio-watch"])
+            {
+                WatchAudio();
+            }
             else if (args is ["check"])
             {
                 PathReading baseline = new("A", "HDMI/1", 1920, 1080, 0, 0);
@@ -44,7 +48,7 @@ internal static class Probe
             }
             else
             {
-                Console.Error.WriteLine("Use snapshot, check, watch, watch-secondary, or placement.");
+                Console.Error.WriteLine("Use snapshot, audio-watch, check, watch, watch-secondary, or placement.");
                 return 2;
             }
             return 0;
@@ -134,25 +138,78 @@ internal static class Probe
         }
     }
 
+    private static readonly (DataFlow Flow, Role Role)[] AudioRoles =
+    [
+        (DataFlow.Render, Role.Console),
+        (DataFlow.Render, Role.Multimedia),
+        (DataFlow.Render, Role.Communications),
+        (DataFlow.Capture, Role.Console),
+        (DataFlow.Capture, Role.Multimedia),
+        (DataFlow.Capture, Role.Communications)
+    ];
+
+    private static string[] ReadAudioRoles(MMDeviceEnumerator enumerator)
+    {
+        return AudioRoles.Select(pair =>
+        {
+            using var device = enumerator.GetDefaultAudioEndpoint(pair.Flow, pair.Role);
+            return device.ID;
+        }).ToArray();
+    }
+
     private static void ReadAudio()
     {
         using var enumerator = new MMDeviceEnumerator();
         var endpoints = enumerator.EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active);
         Console.WriteLine($"Active render endpoints: {endpoints.Count}");
+        string[] values = ReadAudioRoles(enumerator);
         foreach (var flow in new[] { DataFlow.Render, DataFlow.Capture })
         {
             var ids = new List<string>();
-            foreach (var role in new[] { Role.Console, Role.Multimedia, Role.Communications })
+            foreach (int index in Enumerable.Range(0, AudioRoles.Length).Where(i => AudioRoles[i].Flow == flow))
             {
-                using var device = enumerator.GetDefaultAudioEndpoint(flow, role);
-                int alias = ids.IndexOf(device.ID);
+                int alias = ids.IndexOf(values[index]);
                 if (alias < 0)
                 {
                     alias = ids.Count;
-                    ids.Add(device.ID);
+                    ids.Add(values[index]);
                 }
-                Console.WriteLine($"{flow}/{role}: local alias {alias + 1}");
+                Console.WriteLine($"{flow}/{AudioRoles[index].Role}: local alias {alias + 1}");
             }
+        }
+    }
+
+    private static void WatchAudio()
+    {
+        using var enumerator = new MMDeviceEnumerator();
+        string[] baseline = ReadAudioRoles(enumerator);
+        string[] previous = baseline;
+        bool[] changed = new bool[baseline.Length];
+
+        Console.WriteLine("Captured all six audio role defaults in memory. Watching for 30 seconds.");
+        for (int sample = 1; sample <= 60; sample++)
+        {
+            Thread.Sleep(500);
+            string[] current = ReadAudioRoles(enumerator);
+            for (int index = 0; index < current.Length; index++)
+            {
+                if (StringComparer.Ordinal.Equals(current[index], previous[index]))
+                    continue;
+
+                changed[index] = true;
+                var role = AudioRoles[index];
+                bool atBaseline = StringComparer.Ordinal.Equals(current[index], baseline[index]);
+                Console.WriteLine($"Sample {sample}: {role.Flow}/{role.Role} {(atBaseline ? "returned to baseline" : "changed away from baseline")}");
+            }
+
+            previous = current;
+        }
+
+        for (int index = 0; index < previous.Length; index++)
+        {
+            var role = AudioRoles[index];
+            bool atBaseline = StringComparer.Ordinal.Equals(previous[index], baseline[index]);
+            Console.WriteLine($"{role.Flow}/{role.Role}: sampled change={changed[index]}, final baseline match={atBaseline}");
         }
     }
 
