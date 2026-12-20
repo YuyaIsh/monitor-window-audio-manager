@@ -1,0 +1,7 @@
+GetDisplayConfigBufferSizes
+QueryDisplayConfig
+DisplayConfigGetDeviceInfo
+DISPLAYCONFIG_TARGET_DEVICE_NAME
+GetWindowPlacement
+SetWindowPlacement
+GetWindowRect
