@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/DisplayManager/DisplayManager.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/DisplayManager.Tests/DisplayManager.Tests.csproj" />
+  </Folder>
+</Solution>
