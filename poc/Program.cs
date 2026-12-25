@@ -302,10 +302,16 @@ internal static class Probe
             });
         }
 
-        protected override void WndProc(ref Message message)
+        protected override unsafe void WndProc(ref Message message)
         {
-            if (message.Msg is 0x0046 or 0x0047 or 0x02E0)
-                Console.WriteLine($"+{elapsed.Elapsed.TotalSeconds:F3}s: {message.Msg switch { 0x0046 => "WM_WINDOWPOSCHANGING", 0x0047 => "WM_WINDOWPOSCHANGED", _ => "WM_DPICHANGED" }}");
+            if (message.Msg is 0x0046 or 0x0047 && message.LParam != 0)
+            {
+                WINDOWPOS position = *(WINDOWPOS*)message.LParam;
+                string phase = message.Msg == 0x0046 ? "WM_WINDOWPOSCHANGING" : "WM_WINDOWPOSCHANGED";
+                Console.WriteLine($"+{elapsed.Elapsed.TotalSeconds:F3}s: {phase} x={position.x} y={position.y} width={position.cx} height={position.cy} flags=0x{(uint)position.flags:X} cross-thread={PInvoke.InSendMessageEx(null) != 0}");
+            }
+            if (message.Msg == 0x02E0 && message.LParam != 0)
+                Console.WriteLine($"+{elapsed.Elapsed.TotalSeconds:F3}s: WM_DPICHANGED suggested={FormatRect(*(RECT*)message.LParam)}");
             if (message.Msg == 0x007E) // WM_DISPLAYCHANGE
                 displayMessages++;
             if (message.Msg == 0x0219) // WM_DEVICECHANGE

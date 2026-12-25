@@ -8,3 +8,5 @@ GetWindowRect
 GetWindowDpiAwarenessContext
 AreDpiAwarenessContextsEqual
 GetDpiForWindow
+InSendMessageEx
+WINDOWPOS
