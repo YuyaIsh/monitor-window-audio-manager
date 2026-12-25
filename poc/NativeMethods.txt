@@ -5,3 +5,6 @@ DISPLAYCONFIG_TARGET_DEVICE_NAME
 GetWindowPlacement
 SetWindowPlacement
 GetWindowRect
+GetWindowDpiAwarenessContext
+AreDpiAwarenessContextsEqual
+GetDpiForWindow

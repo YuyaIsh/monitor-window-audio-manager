@@ -220,7 +220,11 @@ internal static class Probe
         private readonly System.Diagnostics.Stopwatch elapsed = new();
         private PathReading[] previous = [];
         private WINDOWPLACEMENT saved;
+        private RECT originalRect;
         private RECT previousRect;
+        private Screen targetScreen = null!;
+        private int startupSamples;
+        private int restoreSamples;
         private int displayMessages;
         private int deviceMessages;
 
@@ -232,16 +236,26 @@ internal static class Probe
             Text = "P0 disposable window";
             ShowInTaskbar = false;
             StartPosition = FormStartPosition.Manual;
-            var screen = mode == "watch-secondary"
+            targetScreen = mode == "watch-secondary"
                 ? Screen.AllScreens.FirstOrDefault(screen => !screen.Primary)
                     ?? throw new InvalidOperationException("A secondary screen is required.")
                 : Screen.PrimaryScreen!;
-            Bounds = new Rectangle(screen.WorkingArea.X + 48, screen.WorkingArea.Y + 48, 320, 220);
+            Bounds = new Rectangle(targetScreen.WorkingArea.X + 48, targetScreen.WorkingArea.Y + 48, 320, 220);
             KeyPreview = true;
             KeyDown += (_, key) =>
             {
-                if (key.KeyCode == Keys.R && mode != "placement")
-                    Guard(Restore);
+                if (key.KeyCode == Keys.R && startupSamples == 3 && restoreSamples == 0)
+                    Guard(() =>
+                    {
+                        if (ReadRect().Equals(originalRect))
+                        {
+                            Console.WriteLine("Restore not tested: window already at baseline.");
+                            return;
+                        }
+                        Restore();
+                        VerifyBaseline("Immediate restore");
+                        restoreSamples = 3;
+                    });
             };
             timer.Tick += (_, _) => Guard(Sample);
             FormClosed += (_, _) => timer.Dispose();
@@ -259,28 +273,39 @@ internal static class Probe
                 Print(previous);
                 saved.length = (uint)Marshal.SizeOf<WINDOWPLACEMENT>();
                 var hwnd = new HWND(Handle);
+                if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 15063))
+                    throw new PlatformNotSupportedException("Per-monitor V2 requires Windows 10 build 15063 or later.");
+                bool perMonitorV2 = PInvoke.AreDpiAwarenessContextsEqual(
+                    PInvoke.GetWindowDpiAwarenessContext(hwnd),
+                    // WinUser.h defines DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 as -4.
+                    new Windows.Win32.UI.HiDpi.DPI_AWARENESS_CONTEXT(-4));
+                Console.WriteLine($"Window DPI: {PInvoke.GetDpiForWindow(hwnd)}; PerMonitorV2={perMonitorV2}");
+                Require(perMonitorV2);
                 if (!PInvoke.GetWindowPlacement(hwnd, ref saved))
                     throw new Win32Exception();
+                originalRect = ReadRect();
                 if (mode == "placement")
                 {
-                    var original = ReadRect();
                     Location += new Size(80, 64);
                     var displaced = ReadRect();
-                    Require(!original.Equals(displaced));
+                    Require(!originalRect.Equals(displaced));
                     Restore();
-                    Require(original.Equals(ReadRect()));
+                    VerifyBaseline("Immediate restore");
                     Console.WriteLine("Disposable window moved and returned to its exact original rectangle.");
                     BeginInvoke(Close);
                     return;
                 }
-                previousRect = ReadRect();
-                Console.WriteLine($"Saved disposable window at {FormatRect(previousRect)}. Click it and press R to restore.");
+                previousRect = originalRect;
+                Console.WriteLine($"Saved disposable window at {FormatRect(originalRect)}.");
+                VerifyBaseline("Initial placement");
                 timer.Start();
             });
         }
 
         protected override void WndProc(ref Message message)
         {
+            if (message.Msg is 0x0046 or 0x0047 or 0x02E0)
+                Console.WriteLine($"+{elapsed.Elapsed.TotalSeconds:F3}s: {message.Msg switch { 0x0046 => "WM_WINDOWPOSCHANGING", 0x0047 => "WM_WINDOWPOSCHANGED", _ => "WM_DPICHANGED" }}");
             if (message.Msg == 0x007E) // WM_DISPLAYCHANGE
                 displayMessages++;
             if (message.Msg == 0x0219) // WM_DEVICECHANGE
@@ -303,6 +328,17 @@ internal static class Probe
             Console.WriteLine($"Placement: {FormatRect(before)} -> {FormatRect(ReadRect())}");
         }
 
+        private void VerifyBaseline(string phase)
+        {
+            var rectangle = ReadRect();
+            bool edgesMatch = originalRect.Equals(rectangle);
+            bool targetMatch = Screen.FromHandle(Handle).Equals(targetScreen)
+                && targetScreen.Bounds.Contains(Rectangle.FromLTRB(rectangle.left, rectangle.top, rectangle.right, rectangle.bottom));
+            bool normal = WindowState == FormWindowState.Normal && Visible;
+            Console.WriteLine($"{phase}: edges match={edgesMatch}, target match={targetMatch}, visible normal={normal}");
+            Require(edgesMatch && targetMatch && normal);
+        }
+
         private static string FormatRect(RECT rect) =>
             $"({rect.left},{rect.top})-({rect.right},{rect.bottom})";
 
@@ -318,6 +354,18 @@ internal static class Probe
             var rectangle = ReadRect();
             if (!rectangle.Equals(previousRect))
                 Console.WriteLine($"+{elapsed.Elapsed.TotalSeconds:F0}s: window moved {FormatRect(previousRect)} -> {FormatRect(rectangle)}");
+            if (startupSamples < 3)
+            {
+                VerifyBaseline("Startup sample");
+                if (++startupSamples == 3)
+                    Console.WriteLine("Startup placement stable. Press R after a deliberate displacement to verify restoration.");
+            }
+            if (restoreSamples > 0)
+            {
+                VerifyBaseline("Settling sample");
+                if (--restoreSamples == 0)
+                    Console.WriteLine("Exact restoration verified after settling.");
+            }
             previousRect = rectangle;
             previous = current;
             displayMessages = 0;
